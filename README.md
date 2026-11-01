@@ -21,6 +21,7 @@ Linked subscriptions are defined in the user's metadata (`linked_subs`). Their p
 | --- | --- | --- |
 | `OVERRIDE_FINGERPRINT_PER_OS` | `false` | Override the Reality `fingerprint` in Xray outbounds and `vless://` links based on the client OS (detected via the `x-device-os` header, then the User-Agent; falls back to `firefox`). |
 | `APPEND_TRAFFIC_LEFT` | `false` | Append the formatted `traffic-left` response header value (taken from each linked subscription) to merged host remarks. Skipped when the header is absent. |
+| `APPLY_SPIDER_X` | `false` | Set a random Reality `spiderX` (`/?q=<12 hex>`, new on every request) on every Xray outbound with `realitySettings` and `spx=` on every `vless://` link with `security=reality`. Overwrites any value set by the panel. |
 
 # Contributors
 

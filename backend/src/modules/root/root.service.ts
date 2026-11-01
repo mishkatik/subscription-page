@@ -1,5 +1,5 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { Request, Response } from 'express';
-import { createHash } from 'node:crypto';
 import * as yaml from 'js-yaml';
 import { nanoid } from 'nanoid';
 
@@ -31,6 +31,7 @@ export class RootService {
     private readonly overrideFingerprintPerOs: boolean;
     private readonly mergeHostsPosition: string;
     private readonly appendTrafficLeft: boolean;
+    private readonly applySpiderX: boolean;
     constructor(
         private readonly configService: TypedConfigService,
         private readonly jwtService: JwtService,
@@ -62,6 +63,7 @@ export class RootService {
         );
         this.mergeHostsPosition = this.configService.getOrThrow('MERGE_HOSTS_POSITION');
         this.appendTrafficLeft = this.configService.getOrThrow('APPEND_TRAFFIC_LEFT');
+        this.applySpiderX = this.configService.getOrThrow('APPLY_SPIDER_X');
     }
 
     public async serveSubscriptionPage(
@@ -131,6 +133,8 @@ export class RootService {
                 return;
             }
 
+            const contentType = subscriptionDataResponse.headers['content-type'];
+
             subscriptionDataResponse.response = await this.mergeLinkedSubscriptions(
                 clientIp,
                 shortUuid,
@@ -138,23 +142,39 @@ export class RootService {
                 req.headers,
                 !!clientType,
                 clientType,
-                subscriptionDataResponse.headers['content-type'],
+                contentType,
             );
 
             if (this.overrideFingerprintPerOs) {
                 const os = this.detectClientOs(req.headers);
                 const fp = this.getFingerprintForOs(os);
-                const contentType = subscriptionDataResponse.headers['content-type'];
 
                 if (!this.isYamlContentType(contentType)) {
                     this.logger.debug(
                         `Overriding fingerprint for OS "${os ?? 'unknown'}" → "${fp}"`,
                     );
-                    subscriptionDataResponse.response = this.applyFingerprintOverride(
+                    subscriptionDataResponse.response = this.rewriteRealityParams(
                         subscriptionDataResponse.response,
-                        fp,
+                        (realitySettings) => {
+                            realitySettings.fingerprint = fp;
+                        },
+                        (url) => url.searchParams.set('fp', fp),
                     );
                 }
+            }
+
+            if (this.applySpiderX && !this.isYamlContentType(contentType)) {
+                subscriptionDataResponse.response = this.rewriteRealityParams(
+                    subscriptionDataResponse.response,
+                    (realitySettings) => {
+                        realitySettings.spiderX = this.generateSpiderX();
+                    },
+                    (url) => {
+                        if (url.searchParams.get('security') === 'reality') {
+                            url.searchParams.set('spx', this.generateSpiderX());
+                        }
+                    },
+                );
             }
 
             if (subscriptionDataResponse.headers) {
@@ -284,11 +304,16 @@ export class RootService {
         return this.OS_TO_FINGERPRINT[os] ?? this.DEFAULT_FINGERPRINT;
     }
 
-    /**
-     * Mutates each config's outbounds: sets streamSettings.realitySettings.fingerprint
-     * to the given value when realitySettings is present.
-     */
-    private overrideFingerprintInJsonConfigs(configs: unknown[], fp: string): unknown[] {
+    /** Random REALITY spiderX path (`/?q=<12 hex>`), unique per outbound/link. */
+    private generateSpiderX(): string {
+        return `/?q=${randomBytes(6).toString('hex')}`;
+    }
+
+    /** Calls fn for streamSettings.realitySettings of every outbound that has it. */
+    private forEachRealitySettings(
+        configs: unknown[],
+        fn: (realitySettings: Record<string, unknown>) => void,
+    ): unknown[] {
         for (const config of configs) {
             const outbounds = (config as Record<string, unknown>)?.outbounds;
             if (!Array.isArray(outbounds)) continue;
@@ -301,47 +326,50 @@ export class RootService {
                     | Record<string, unknown>
                     | undefined;
                 if (realitySettings) {
-                    realitySettings.fingerprint = fp;
+                    fn(realitySettings);
                 }
             }
         }
         return configs;
     }
 
-    /** Replaces the `fp` query parameter in a vless:// link; returns line unchanged otherwise. */
-    private overrideFingerprintInVlessLink(line: string, fp: string): string {
+    /**
+     * Lets fn edit the query of a vless:// link. Returns the line unchanged when it is
+     * not a vless:// link, cannot be parsed, or fn left the query as is.
+     */
+    private rewriteVlessLink(line: string, fn: (url: URL) => void): string {
         if (!line.startsWith('vless://')) return line;
 
         try {
             const url = new URL(line);
-            url.searchParams.set('fp', fp);
-            return url.toString();
+            const search = url.search;
+            fn(url);
+            return url.search === search ? line : url.toString();
         } catch {
             return line;
         }
     }
 
-    /** Decodes base64 subscription, rewrites fp= in every vless:// line, re-encodes back. */
-    private overrideFingerprintInBase64(response: string, fp: string): string {
-        const lines = this.decodeBase64Lines(response);
-        const updated = lines.map((line) => this.overrideFingerprintInVlessLink(line, fp));
-        return Buffer.from(updated.join('\n'), 'utf-8').toString('base64');
-    }
-
     /**
-     * Dispatches fingerprint override based on response shape:
-     * base64 → vless links rewrite, JSON array/string → outbounds rewrite.
+     * Dispatches a Reality params rewrite based on response shape:
+     * base64 → every vless:// link, JSON array/string → every outbound's realitySettings.
      */
-    private applyFingerprintOverride(response: unknown, fp: string): unknown {
+    private rewriteRealityParams(
+        response: unknown,
+        onRealitySettings: (realitySettings: Record<string, unknown>) => void,
+        onVlessLink: (url: URL) => void,
+    ): unknown {
         if (typeof response === 'string' && this.isBase64Subscription(response)) {
-            return this.overrideFingerprintInBase64(response, fp);
+            const lines = this.decodeBase64Lines(response);
+            const updated = lines.map((line) => this.rewriteVlessLink(line, onVlessLink));
+            return Buffer.from(updated.join('\n'), 'utf-8').toString('base64');
         }
 
         const isString = typeof response === 'string';
         const arr = this.parseAsJsonArray(response);
         if (!arr) return response;
 
-        const updated = this.overrideFingerprintInJsonConfigs(arr, fp);
+        const updated = this.forEachRealitySettings(arr, onRealitySettings);
         return isString ? JSON.stringify(updated) : updated;
     }
 

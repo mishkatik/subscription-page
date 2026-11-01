@@ -104,6 +104,7 @@ export const configSchema = z
             .string()
             .default('false')
             .transform((val) => val === 'true'),
+        APPLY_SPIDER_X: booleanString(),
     })
     .superRefine((data, ctx) => {
         if (
