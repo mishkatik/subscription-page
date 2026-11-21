@@ -28,6 +28,8 @@ export class RootService {
     private readonly mergeBase64: boolean;
     private readonly mergeXrayHosts: boolean;
     private readonly mergeXrayOutbounds: boolean;
+    /** `shortUuid:hwid` pairs that never get linked subscriptions merged in. */
+    private readonly mergeExclude: Set<string>;
     private readonly overrideFingerprintPerOs: boolean;
     private readonly mergeHostsPosition: string;
     private readonly appendTrafficLeft: boolean;
@@ -58,6 +60,7 @@ export class RootService {
         this.mergeBase64 = this.configService.getOrThrow('MERGE_BASE64');
         this.mergeXrayHosts = this.configService.getOrThrow('MERGE_XRAY_HOSTS');
         this.mergeXrayOutbounds = this.configService.getOrThrow('MERGE_XRAY_OUTBOUNDS');
+        this.mergeExclude = new Set(this.configService.getOrThrow('MERGE_EXCLUDE'));
         this.overrideFingerprintPerOs = this.configService.getOrThrow(
             'OVERRIDE_FINGERPRINT_PER_OS',
         );
@@ -387,6 +390,11 @@ export class RootService {
         clientType?: TRequestTemplateTypeKeys,
         contentType?: string,
     ): Promise<unknown> {
+        if (this.isMergeExcluded(shortUuid, headers)) {
+            this.logger.log(`Merge skipped for ${shortUuid}: device is listed in MERGE_EXCLUDE`);
+            return response;
+        }
+
         const resolveResult = await this.axiosService.resolveUser({ shortUuid });
         if (!resolveResult.isOk || !resolveResult.response) return response;
 
@@ -439,6 +447,17 @@ export class RootService {
         }
 
         return isString ? JSON.stringify(result) : result;
+    }
+
+    /** True when this subscription + device pair is listed in MERGE_EXCLUDE. */
+    private isMergeExcluded(shortUuid: string, headers: NodeJS.Dict<string | string[]>): boolean {
+        if (this.mergeExclude.size === 0) return false;
+
+        const raw = headers['x-hwid'];
+        const hwid = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+        if (!hwid) return false;
+
+        return this.mergeExclude.has(`${shortUuid}:${hwid}`);
     }
 
     /**

@@ -92,6 +92,19 @@ export const configSchema = z
             .string()
             .default('false')
             .transform((val) => val === 'true'),
+        MERGE_EXCLUDE: z
+            .string()
+            .default('')
+            .transform((val) =>
+                val
+                    .split(',')
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry.length > 0),
+            )
+            .refine(
+                (entries) => entries.every((entry) => /^[^:\s]+:[^:\s]+$/.test(entry)),
+                'MERGE_EXCLUDE must be a comma-separated list of shortUuid:hwid pairs.',
+            ),
         MERGE_HOSTS_POSITION: z
             .string()
             .default('end')
