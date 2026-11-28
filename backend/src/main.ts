@@ -71,6 +71,8 @@ async function bootstrap(): Promise<void> {
     const config = app.get(TypedConfigService);
 
     app.disable('x-powered-by');
+    // res.send would otherwise add a body ETag and answer If-None-Match with 304
+    app.disable('etag');
 
     app.set('trust proxy', config.getOrThrow('TRUST_PROXY'));
 
