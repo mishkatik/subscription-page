@@ -16,6 +16,16 @@ Linked subscriptions are defined in the user's metadata (`linked_subs`). Their p
 | `MERGE_HOSTS_POSITION` | `end` | Where to insert merged linked hosts: `start`, `upper_middle`, `middle` or `end`. |
 | `MERGE_EXCLUDE` | — | Comma-separated `shortUuid:hwid` pairs that never get linked subscriptions merged in, in any format. The HWID is taken from the `x-hwid` request header; the subscription itself is served as usual. |
 
+### Blocking devices
+
+Devices listed in the user's metadata (`blocked_hwids`) get `403 Forbidden` instead of the subscription. Entries are HWID strings or objects with a `hwid` field:
+
+```json
+{ "blocked_hwids": ["0123456789abcdef", { "hwid": "fedcba9876543210" }] }
+```
+
+The HWID is taken from the `x-hwid` request header and compared case-insensitively. Requests without the header are not blocked, and if the metadata cannot be loaded the subscription is served as usual. To only skip merging for a device, use `MERGE_EXCLUDE`.
+
 ### Display tweaks
 
 | Variable | Default | Description |

@@ -8,11 +8,11 @@ import { JwtService } from '@nestjs/jwt';
 
 import { TRequestTemplateTypeKeys } from '@remnawave/backend-contract';
 
+import { isHwidBlocked, sanitizeUsername } from '@common/utils';
 import { TypedConfigService } from '@common/config/app-config';
 import { canParseJSON } from '@common/helpers/can-parse-json';
 import { AxiosService } from '@common/axios/axios.service';
 import { IGNORED_HEADERS } from '@common/constants';
-import { sanitizeUsername } from '@common/utils';
 
 import { SubpageConfigService } from './subpage-config.service';
 
@@ -123,6 +123,18 @@ export class RootService {
                 return this.returnWebpage(clientIp, req, res, shortUuidLocal);
             }
 
+            const metadata = await this.getMetadata(shortUuidLocal);
+
+            // Must run before getSubscription: the panel registers the device on that request.
+            if (isHwidBlocked(metadata?.blocked_hwids, this.getHwid(req.headers))) {
+                this.logger.log(`Subscription ${shortUuidLocal} denied: device is blocked`);
+                res.status(403)
+                    .setHeader('Cache-Control', 'no-store')
+                    .type('text/plain')
+                    .send('Device is blocked');
+                return;
+            }
+
             const subscriptionDataResponse = await this.axiosService.getSubscription(
                 clientIp,
                 shortUuidLocal,
@@ -141,6 +153,7 @@ export class RootService {
             subscriptionDataResponse.response = await this.mergeLinkedSubscriptions(
                 clientIp,
                 shortUuid,
+                metadata,
                 subscriptionDataResponse.response,
                 req.headers,
                 !!clientType,
@@ -380,27 +393,10 @@ export class RootService {
         return isString ? JSON.stringify(updated) : updated;
     }
 
-    /**
-     * Dispatches merge logic based on content-type:
-     * - application/json  → JSON outbounds / hosts merge
-     * - text/yaml (Clash) → proxies array merge
-     */
-    private async mergeLinkedSubscriptions(
-        clientIp: string,
-        shortUuid: string,
-        response: unknown,
-        headers: NodeJS.Dict<string | string[]>,
-        withClientType: boolean,
-        clientType?: TRequestTemplateTypeKeys,
-        contentType?: string,
-    ): Promise<unknown> {
-        if (this.isMergeExcluded(shortUuid, headers)) {
-            this.logger.log(`Merge skipped for ${shortUuid}: device is listed in MERGE_EXCLUDE`);
-            return response;
-        }
-
+    /** Returns the user's Remnawave metadata, or null when it cannot be loaded. */
+    private async getMetadata(shortUuid: string): Promise<Record<string, unknown> | null> {
         const resolveResult = await this.axiosService.resolveUser({ shortUuid });
-        if (!resolveResult.isOk || !resolveResult.response) return response;
+        if (!resolveResult.isOk || !resolveResult.response) return null;
 
         /**
          * Panel v3 dropped `uuid` from the user object and keys metadata by the
@@ -414,11 +410,39 @@ export class RootService {
         const userId = resolvedUser.uuid ?? String(resolvedUser.id);
 
         const metadataResult = await this.axiosService.getUserMetadata(userId);
-        if (!metadataResult.isOk || !metadataResult.response) return response;
+        if (!metadataResult.isOk || !metadataResult.response) return null;
 
         this.logger.log(`Metadata: ${JSON.stringify(metadataResult.response.response.metadata)}`);
 
-        const metadata = metadataResult.response.response.metadata as Record<string, unknown>;
+        return metadataResult.response.response.metadata as Record<string, unknown>;
+    }
+
+    /** Device id from the `x-hwid` request header, or an empty string. */
+    private getHwid(headers: NodeJS.Dict<string | string[]>): string {
+        const raw = headers['x-hwid'];
+        return (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? '';
+    }
+
+    /**
+     * Dispatches merge logic based on content-type:
+     * - application/json  → JSON outbounds / hosts merge
+     * - text/yaml (Clash) → proxies array merge
+     */
+    private async mergeLinkedSubscriptions(
+        clientIp: string,
+        shortUuid: string,
+        metadata: Record<string, unknown> | null,
+        response: unknown,
+        headers: NodeJS.Dict<string | string[]>,
+        withClientType: boolean,
+        clientType?: TRequestTemplateTypeKeys,
+        contentType?: string,
+    ): Promise<unknown> {
+        if (this.isMergeExcluded(shortUuid, headers)) {
+            this.logger.log(`Merge skipped for ${shortUuid}: device is listed in MERGE_EXCLUDE`);
+            return response;
+        }
+
         const linkedSubs = metadata?.linked_subs;
 
         if (!Array.isArray(linkedSubs) || linkedSubs.length === 0) return response;
@@ -457,8 +481,7 @@ export class RootService {
     private isMergeExcluded(shortUuid: string, headers: NodeJS.Dict<string | string[]>): boolean {
         if (this.mergeExclude.size === 0) return false;
 
-        const raw = headers['x-hwid'];
-        const hwid = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+        const hwid = this.getHwid(headers);
         if (!hwid) return false;
 
         return this.mergeExclude.has(`${shortUuid}:${hwid}`);
