@@ -2,6 +2,25 @@
 
 Learn more about Remnawave [here](https://remna.st/).
 
+### API token permissions
+
+Remnawave Panel v3 limits API tokens by scope. Create the token for `REMNAWAVE_API_TOKEN` with these scopes:
+
+```json
+[
+  "users:by-id",
+  "users:by-username",
+  "users:resolve",
+  "subscriptions:subpage-config",
+  "subscription-settings:read",
+  "system:metadata",
+  "subscription-page-configs:read",
+  "metadata:get-user"
+]
+```
+
+`subscription-settings:read` is needed for the [blocked device message](#blocking-devices). Without it blocked devices get a plain `403`.
+
 ### Merging linked subscriptions
 
 Linked subscriptions are defined in the user's metadata (`linked_subs`). Their proxies/hosts are merged into the main subscription depending on its format.
