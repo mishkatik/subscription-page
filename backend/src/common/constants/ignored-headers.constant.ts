@@ -34,6 +34,7 @@ export const IGNORED_HEADERS = new Set([
     'true-client-ip',
     'upgrade',
     'x-api-key',
+    'x-blocked-hosts',
     'x-client-ip',
     'x-cluster-client-ip',
     'x-forwarded',

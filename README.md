@@ -18,13 +18,23 @@ Linked subscriptions are defined in the user's metadata (`linked_subs`). Their p
 
 ### Blocking devices
 
-Devices listed in the user's metadata (`blocked_hwids`) get `403 Forbidden` instead of the subscription. Entries are HWID strings or objects with a `hwid` field:
+Devices listed in the user's metadata (`blocked_hwids`) get a stub subscription with your message, or `403 Forbidden` if no message is set. Entries are HWID strings or objects with a `hwid` field:
 
 ```json
 { "blocked_hwids": ["0123456789abcdef", { "hwid": "fedcba9876543210" }] }
 ```
 
 The HWID is taken from the `x-hwid` request header and compared case-insensitively. Requests without the header are not blocked, and if the metadata cannot be loaded the subscription is served as usual. To only skip merging for a device, use `MERGE_EXCLUDE`.
+
+Set the message in the Remnawave Panel as a custom response header in the subscription settings. Each `|`-separated part becomes a fake host that replaces the real ones, and the whole text is also sent as the Happ `announce` (Happ shows up to 200 characters):
+
+```
+x-blocked-hosts: rwEncodeBase64:🚫 Device is blocked|Get your own subscription: @your_bot
+```
+
+- Keep the `rwEncodeBase64:` prefix (or pass a ready `base64:...` value) for non-ASCII text: the panel sends custom headers with every subscription, and raw non-ASCII characters are not valid there. This page removes the header from regular responses, so update the page before adding it.
+- Only the global subscription settings are read: External Squad header overrides and `{{...}}` variables are not applied.
+- Mihomo/Clash clients cannot read the stub and show an update error.
 
 ### Display tweaks
 

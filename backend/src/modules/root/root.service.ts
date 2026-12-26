@@ -8,7 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 
 import { TRequestTemplateTypeKeys } from '@remnawave/backend-contract';
 
-import { isHwidBlocked, sanitizeUsername } from '@common/utils';
+import { buildBlockedStub, isHwidBlocked, sanitizeUsername } from '@common/utils';
 import { TypedConfigService } from '@common/config/app-config';
 import { canParseJSON } from '@common/helpers/can-parse-json';
 import { AxiosService } from '@common/axios/axios.service';
@@ -128,10 +128,16 @@ export class RootService {
             // Must run before getSubscription: the panel registers the device on that request.
             if (isHwidBlocked(metadata?.blocked_hwids, this.getHwid(req.headers))) {
                 this.logger.log(`Subscription ${shortUuidLocal} denied: device is blocked`);
-                res.status(403)
-                    .setHeader('Cache-Control', 'no-store')
-                    .type('text/plain')
-                    .send('Device is blocked');
+                res.setHeader('Cache-Control', 'no-store').type('text/plain');
+
+                // A 403 makes clients keep the old hosts, so replace them with messages if set.
+                const stub = await this.getBlockedStub();
+                if (!stub) {
+                    res.status(403).send('Device is blocked');
+                    return;
+                }
+
+                res.status(200).setHeader('announce', stub.announce).send(stub.body);
                 return;
             }
 
@@ -415,6 +421,16 @@ export class RootService {
         this.logger.log(`Metadata: ${JSON.stringify(metadataResult.response.response.metadata)}`);
 
         return metadataResult.response.response.metadata as Record<string, unknown>;
+    }
+
+    /** Stub subscription from the panel's `x-blocked-hosts` custom header, or null when not set. */
+    private async getBlockedStub(): Promise<ReturnType<typeof buildBlockedStub>> {
+        const settings = await this.axiosService.getSubscriptionSettings();
+        const header = Object.entries(settings.response?.customResponseHeaders ?? {}).find(
+            ([key]) => key.toLowerCase() === 'x-blocked-hosts',
+        );
+
+        return header ? buildBlockedStub(header[1]) : null;
     }
 
     /** Device id from the `x-hwid` request header, or an empty string. */

@@ -18,6 +18,7 @@ import {
     GetSubscriptionInfoByShortUuidCommand,
     GetSubscriptionPageConfigCommand,
     GetSubscriptionPageConfigsCommand,
+    GetSubscriptionSettingsCommand,
     GetUserByUsernameCommand,
     GetUserMetadataCommand,
     REMNAWAVE_REAL_IP_HEADER,
@@ -235,6 +236,27 @@ export class AxiosService implements OnModuleInit {
                 this.logger.error(`Subpage Config List Request failed: ${error}`);
                 return { isOk: false };
             }
+        }
+    }
+
+    public async getSubscriptionSettings(): Promise<
+        ICommandResponse<GetSubscriptionSettingsCommand.Response['response']>
+    > {
+        try {
+            const response =
+                await this.axiosInstance.request<GetSubscriptionSettingsCommand.Response>({
+                    method: GetSubscriptionSettingsCommand.endpointDetails.REQUEST_METHOD,
+                    url: GetSubscriptionSettingsCommand.url,
+                });
+
+            return {
+                isOk: true,
+                response: response.data.response,
+            };
+        } catch (error) {
+            this.logger.error(`Error in GetSubscriptionSettings Request: ${error}`);
+
+            return { isOk: false };
         }
     }
 
